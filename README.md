@@ -22,52 +22,87 @@
 ## 安装
 
 ```bash
+pip install -e .                    # 得到 repo-dedup 命令（也可以 python3 -m repodedup）
 pip install -r requirements.txt     # numpy scikit-learn huggingface_hub
 ```
 
-数据（`data/`）体积大，没进 git：从 HF 拉一份即可
+数据（`data/`）体积大，没进 git。装好命令后第一次跑会自动从 HF 拉到 `~/.cache/repo-dedup`：
 
 ```bash
-huggingface-cli download scalingX/repo-dedup-index --repo-type dataset --local-dir data
+repo-dedup ensure                   # 也可以手动：huggingface-cli download scalingX/repo-dedup-index --repo-type dataset --local-dir data
+export REPO_DEDUP_DATA=/path/to/data  # 想用现成目录就设这个
 ```
 
-## 用法
+## 用法（人）
 
 ```bash
 # 精确查一个 task
-python3 dedup.py scverse/squidpy#355
-python3 dedup.py https://github.com/COMBINE-lab/salmon/pull/216
+repo-dedup check scverse/squidpy#355
+repo-dedup check https://github.com/COMBINE-lab/salmon/pull/216
 
-# 只知道仓库名：判 KNOWN（采过多少 PR），并给相似仓库告警
-python3 dedup.py pyDESeq2
+# 只知道仓库名：判 known（采过多少 PR），并给相似仓库告警
+repo-dedup check pyDESeq2
 
 # 一批候选 + 落 CSV
-python3 dedup.py --file candidates.txt --csv verdict.csv
+repo-dedup check --file candidates.txt --csv verdict.csv
 ```
 
 输出三态：
 
-| 状态 | 含义 | 该怎么做 |
-|---|---|---|
-| `DUP` | `(repo, PR)` 已在某个数据集里 | 直接跳过 |
-| `KNOWN` | 仓库采过，但这个 PR 没采过（或没给 PR 号） | 给 PR 号再判，或从该仓库的 PR 池里减掉已用号 |
-| `NEW` | 完全没见过 | 附带的 similar 列表提示「可能是某仓库改名」 |
+| verdict | 含义 | `action` | 该怎么做 |
+|---|---|---|---|
+| `dup` | `(repo, PR)` 已在某个数据集里 | `skip` | 直接跳过 |
+| `known` | 仓库采过，但这个 PR 没采过（或没给 PR 号） | `confirm` | 给 PR 号再判，或从该仓库的 PR 池里减掉已用号 |
+| `new` | 完全没见过 | `build` | 可以开做；若 similar 里出现高度相似仓库，先确认是不是改名 |
 
 示例：
 
 ```
-$ python3 dedup.py pyDESeq2
-NEW   pydeseq2
-       相似已采仓库（可能是改名/fork/同族，值得先确认）:
-         0.751  scverse/pydeseq2   已采 6 PR   肿瘤
+$ repo-dedup check pyDESeq2
+NEW    pydeseq2   -> confirm
+         ~ 0.970  scverse/pydeseq2   已采 3 PR  肿瘤
 ```
 
-接进生成流水线：
+## 用法（agent / 流水线）
+
+`check` 是单点判定，`gate` 是给流水线的闸门：吃一份候选清单，吐出 `todo` / `skip` 两份。
 
 ```bash
-gh pr list -R owner/repo --state merged --limit 300 --json number --jq '.[].number' > prs.txt
-python3 dedup.py --file <(sed 's|^|owner/repo#|' prs.txt) --csv verdict.csv
-grep -c '^NEW' verdict.csv     # 剩下的才值得跑 pr_diff
+# 候选清单：每行 owner/repo#123，或 JSONL {"repo": "...", "pr": 123}
+repo-dedup gate plan.txt --todo todo.txt --skip skip.txt --csv judge.csv --json
+
+# 只想知道某仓库哪些 PR 还能做
+gh pr list -R grimmelab/xtb --state merged --limit 300 --json number --jq '.[].number' > prs.txt
+repo-dedup pool --repo grimme-lab/xtb --prs prs.txt --out fresh.txt
+```
+
+固定契约（`--json`）：
+
+```json
+{
+  "repo": "scverse/squidpy",
+  "pr": 355,
+  "verdict": "dup",
+  "action": "skip",
+  "reason": "pr_already_mined",
+  "reason_text": "该 (repo, PR) 已在数据集里",
+  "matches": [{"dataset": "scalingX/lifesci-...", "task_id": "scverse__squidpy-355"}],
+  "repo_used_prs": 187,
+  "similar": [{"repo": "scverse/pydeseq2", "similarity": 0.97, "used_prs": 3, "domain": "肿瘤"}]
+}
+```
+
+- `gate --json` 输出 `{"summary": {...}, "results": [...]}`，`summary` 含 `total/dup/known/new/todo/skip`。
+- 退出码：`0` 正常、`2` 参数或数据错误、`3` 只在加了 `--fail-on-dup` 且真有 dup 时出现。
+- `--no-fuzzy` 只用 SQLite 精确层，不导入 numpy/sklearn，任何裸 python3 环境都能跑；缺依赖时会退化成精确判定并在 `fuzzy_unavailable` 里说明原因。
+- 全局参数（`--json/--quiet/--fail-on-dup/--no-fuzzy/--data-dir/-k`）写在子命令前后都行。
+
+典型接法（repo→env 生成前先过闸门）：
+
+```bash
+repo-dedup pool --repo "$REPO" --prs prs.txt --out fresh.txt   # 先减掉做过的 PR
+repo-dedup gate <(sed "s|^|$REPO#|" fresh.txt) --todo todo.txt --skip skip.txt
+[ -s todo.txt ] || { echo "nothing new, skip pr_diff"; exit 0; }
 ```
 
 ## 方法
@@ -131,12 +166,13 @@ grep -c '^NEW' verdict.csv     # 剩下的才值得跑 pr_diff
 ## 仓库结构
 
 ```
-dedup.py            CLI 入口
+dedup.py            CLI 入口（兼容旧用法：dedup.py owner/repo#123）
 repodedup/
+  __main__.py       python -m repodedup
   text.py           分词、文档文本拼装
   index.py          BM25 / LSA / 名字匹配，三路融合，索引持久化
-  search.py         精确层 + 模糊层编排
-  cli.py            命令行
+  search.py         精确层 + 模糊层编排，输出 verdict/action
+  cli.py            check / gate / pool / stats / ensure
 build_hybrid.py     建索引（--enriched 用带描述的仓库表）
 enrich.py           补 GitHub 描述（urllib 版）
 enrich_gh.py        补 GitHub 描述（gh CLI 版，二分容错，推荐）

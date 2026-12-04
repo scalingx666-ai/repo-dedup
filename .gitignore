@@ -8,3 +8,8 @@ data/repos_enriched.csv
 *.log
 data/gh_meta.jsonl
 data/repos_enriched.jsonl
+
+# editable install
+*.egg-info/
+build/
+dist/

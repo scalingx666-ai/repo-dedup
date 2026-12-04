@@ -28,11 +28,18 @@ def test_parse():
 def test_exact_and_fuzzy():
     d = Deduper(DATA / "task_index.db", DATA / "hybrid")
     dup = d.check("scverse/squidpy#355")
-    assert dup["status"] == "DUP" and dup["exact_hits"], dup
-    known = d.check("satijalab/seurat")
-    assert known["status"] == "KNOWN" and known["repo_used_prs"] > 100
+    assert dup["verdict"] == "dup" and dup["action"] == "skip" and dup["matches"], dup
+    known = d.check("satijalab/seurat#9999")
+    assert known["verdict"] == "known" and known["repo_used_prs"] > 100
     new = d.check("somelab/definitely-new#1")
-    assert new["status"] == "NEW"
+    assert new["verdict"] == "new" and new["action"] in ("build", "confirm")
+
+
+def test_cli_shim():
+    from repodedup.cli import main
+    assert main(["scverse/squidpy#355", "--json", "--quiet"]) == 0
+    assert main(["scverse/squidpy#355", "--quiet", "--fail-on-dup"]) == 3
+    assert main(["stats", "--json", "--quiet"]) == 0
 
 
 def test_index_roundtrip():
