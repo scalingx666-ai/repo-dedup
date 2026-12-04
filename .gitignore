@@ -13,3 +13,6 @@ data/repos_enriched.jsonl
 *.egg-info/
 build/
 dist/
+
+# pipeline workdirs
+r2e-work/

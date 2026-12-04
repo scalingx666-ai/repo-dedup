@@ -1,16 +1,20 @@
 [project]
 name = "repo-dedup"
-version = "0.2.0"
-description = "Two-stage dedup for repo->env pipelines: exact (repo, PR) keys + hybrid BM25/LSA/name retrieval"
+version = "0.3.0"
+description = "Dedup + repo->Harbor-env pipeline: exact (repo, PR) keys, hybrid BM25/LSA/name retrieval, and a five-stage env builder"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scikit-learn>=1.3", "huggingface_hub>=0.23"]
 
+[project.optional-dependencies]
+pipeline = ["repo2rlenv>=0.9.6"]
+
 [project.scripts]
 repo-dedup = "repodedup.cli:main"
+r2e-pipeline = "repo2env_pipeline.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["repodedup"]
+packages = ["repodedup", "repo2env_pipeline"]

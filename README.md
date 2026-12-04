@@ -173,6 +173,14 @@ repodedup/
   index.py          BM25 / LSA / 名字匹配，三路融合，索引持久化
   search.py         精确层 + 模糊层编排，输出 verdict/action
   cli.py            check / gate / pool / stats / ensure
+repo2env_pipeline/  repo → Harbor 环境流水线（见该目录 README）
+  discover.py       search / shortlist
+  collect.py        collect（GraphQL 拉 PR）
+  diffs.py          diffs（blobless clone + git diff）
+  generate.py       generate（查重闸门 + repo2rlenv pr_diff）
+  audit.py          audit（结构审计 + A/B/C 分层）
+  validate.py       validate（抽样验收）
+  cli.py            r2e-pipeline 子命令
 build_hybrid.py     建索引（--enriched 用带描述的仓库表）
 enrich.py           补 GitHub 描述（urllib 版）
 enrich_gh.py        补 GitHub 描述（gh CLI 版，二分容错，推荐）
@@ -190,6 +198,21 @@ python3 enrich_gh.py            # 逐批落盘，中断可续
 python3 enrich_gh.py --merge     # → data/repos_enriched.csv
 python3 build_hybrid.py --enriched
 ```
+
+## 配套流水线：repo → Harbor 环境
+
+查重只是入口，真正跑生产的是 `repo2env_pipeline`（`r2e-pipeline` 命令）：
+
+```bash
+pip install -e ".[pipeline]"
+r2e-pipeline --workdir ./r2e-work run --org lifesci-med-chem --dataset domain-repo-envs
+```
+
+八个阶段：`search → shortlist → collect → diffs → gate → generate → audit → validate`。
+`generate` 在**每个候选 PR 进 `pr_diff` 之前**调一次精确查重，`dup` 的直接跳过并记进 `gate_report.json`。
+实测一个仓库 158 个候选里有 118 个（75%）是已经做过的，这一步省掉的就是这部分算力。
+
+细节（每阶段输入输出、预过滤规则、目录契约、限制）见 [`repo2env_pipeline/README.md`](repo2env_pipeline/README.md)。
 
 ## 数据
 
