@@ -1,0 +1,171 @@
+# repo-dedup
+
+给「从 GitHub 仓库造 RL/SWE 环境」这类流水线用的**双层去重**工具：
+
+1. **精确层**：`(repo, PR)` 主键 + commit sha，判定「这个 task 是不是已经做过了」。
+2. **模糊层**：关键词 BM25 + LSA 稠密向量 + 仓库名匹配，三路加权融合，判定「这个仓库是不是某个已采仓库的改名 / fork / 同族」。
+
+数据来自 scalingX 名下 32 个 HF 数据集的 manifest（68,246 个任务 → 65,352 个唯一 `(repo, PR)`，2,144 个仓库），
+索引发布在 Hugging Face：`scalingX/repo-dedup-index`。
+
+## 为什么不是纯向量
+
+精确去重比的是**判定**，不是**相似度**。
+
+- 同一个 PR 就是同一个 PR，主键判定 100% 准、零误伤、0.1ms；
+- embedding 在「同仓库相邻 PR 改同一个文件」上几乎必然相似 → 假阳，把没做过的 PR 判成重复；
+- PR 描述被改写、或只拿到标题时 → 假阴。
+
+所以向量的角色是**召回 + 告警**：把「可能重复」的候选捞出来给人看一眼，最终判定仍然回落到主键。
+仓库名查询那 1.000 是名字匹配 + 精确键的功劳；向量在描述性查询上才有独立贡献（0.83 vs 0.75/0.67），见评测。
+
+## 安装
+
+```bash
+pip install -r requirements.txt     # numpy scikit-learn huggingface_hub
+```
+
+数据（`data/`）体积大，没进 git：从 HF 拉一份即可
+
+```bash
+huggingface-cli download scalingX/repo-dedup-index --repo-type dataset --local-dir data
+```
+
+## 用法
+
+```bash
+# 精确查一个 task
+python3 dedup.py scverse/squidpy#355
+python3 dedup.py https://github.com/COMBINE-lab/salmon/pull/216
+
+# 只知道仓库名：判 KNOWN（采过多少 PR），并给相似仓库告警
+python3 dedup.py pyDESeq2
+
+# 一批候选 + 落 CSV
+python3 dedup.py --file candidates.txt --csv verdict.csv
+```
+
+输出三态：
+
+| 状态 | 含义 | 该怎么做 |
+|---|---|---|
+| `DUP` | `(repo, PR)` 已在某个数据集里 | 直接跳过 |
+| `KNOWN` | 仓库采过，但这个 PR 没采过（或没给 PR 号） | 给 PR 号再判，或从该仓库的 PR 池里减掉已用号 |
+| `NEW` | 完全没见过 | 附带的 similar 列表提示「可能是某仓库改名」 |
+
+示例：
+
+```
+$ python3 dedup.py pyDESeq2
+NEW   pydeseq2
+       相似已采仓库（可能是改名/fork/同族，值得先确认）:
+         0.751  scverse/pydeseq2   已采 6 PR   肿瘤
+```
+
+接进生成流水线：
+
+```bash
+gh pr list -R owner/repo --state merged --limit 300 --json number --jq '.[].number' > prs.txt
+python3 dedup.py --file <(sed 's|^|owner/repo#|' prs.txt) --csv verdict.csv
+grep -c '^NEW' verdict.csv     # 剩下的才值得跑 pr_diff
+```
+
+## 方法
+
+**精确层**（`repodedup/search.py`）
+
+- `tasks(repo, pr, sha, task_id, dataset, loc, difficulty)`，`(repo, pr)` 建索引；
+- `sha` 单独索引，用于跨 fork / 改名的兜底（`dedup.py --sha`）。
+
+**模糊层**（`repodedup/index.py`）
+
+三路打分，按查询类型自适应加权：
+
+| 查询形态 | BM25 | LSA 向量 | 名字匹配 | 理由 |
+|---|---:|---:|---:|---|
+| 像仓库名（含 `/` 或 ≤2 个词） | 0.30 | 0.25 | 0.45 | 名字是最强先验 |
+| 描述性文字 | 0.30 | 0.45 | 0.25 | 只有向量能跨词表匹配 |
+
+| 通道 | 做法 | 管什么 |
+|---|---|---|
+| BM25 | 词级倒排，`k1=1.5, b=0.75`，idf `log(1+(N-df+0.5)/(df+0.5))` | 拼写基本对得上的词 |
+| LSA 向量 | 词级 TF-IDF（sublinear）→ TruncatedSVD 128 维 → L2 归一 → 余弦 | 描述性查询（`spatial transcriptomics deconvolution`） |
+| 名字匹配 | 查询与仓库名的 token 交集 / 并集，同名 1.0、全路径 2.0 | `ScanPy` / `scanpy-python` / `satijalab/seurat` |
+
+分词做了三件事：拆 `owner/repo`、拆 camelCase、把断在语言后缀上的驼峰拼回（`ScanPy → scanpy`），
+并额外生成去掉分隔符的粘合词（`pyDESeq2 → pydeseq2`）——这三条覆盖了实测里 90% 的漏召。
+
+仓库文档 = 仓库名 + 领域 + 数据集名 + **GitHub 描述与 topics**（`enrich_gh.py` 补齐，2,144 个仓库里 2,103 个拿到描述）。
+没有描述时向量通道退化成近乎随机，这一步不能省。
+
+## 评测
+
+### 1) 仓库名变形（400 个已采仓库 × 5 种变形，Recall@5）
+
+`python3 eval.py`
+
+| 查询变形 | BM25 | LSA | 名字 | 融合 |
+|---|---:|---:|---:|---:|
+| 完整 `owner/repo` | 1.000 | 0.917 | 1.000 | **1.000** |
+| 只有仓库名 | 0.985 | 0.920 | 1.000 | **0.998** |
+| 大小写抖动 | 0.925 | 0.532 | 1.000 | **1.000** |
+| 分隔符变化 | 1.000 | 0.917 | 1.000 | **1.000** |
+| 加 `-python` 后缀 | 1.000 | 0.915 | 0.985 | **1.000** |
+
+> 补描述之前，LSA 这一列只有 0.57–0.71；补完之后 0.92，但大小写抖动的查询仍然掉到 0.53——
+> 这类查询靠名字匹配兜住，所以融合结果不受影响。
+
+### 2) 描述性查询（12 条人工标注，top-5 是否命中该领域已知工具）
+
+`python3 eval_text.py`
+
+| 通道 | 命中率 |
+|---|---:|
+| BM25 | 0.75 |
+| LSA | 0.67 |
+| **融合** | **0.83** |
+
+> 小样本、标签只要求「top-5 里出现该领域任一个已知工具」，看趋势用。
+> 融合在「单细胞 RNA 整合」这类词表不重合的查询上比单通道多命中，正是向量该起的作用。
+
+## 仓库结构
+
+```
+dedup.py            CLI 入口
+repodedup/
+  text.py           分词、文档文本拼装
+  index.py          BM25 / LSA / 名字匹配，三路融合，索引持久化
+  search.py         精确层 + 模糊层编排
+  cli.py            命令行
+build_hybrid.py     建索引（--enriched 用带描述的仓库表）
+enrich.py           补 GitHub 描述（urllib 版）
+enrich_gh.py        补 GitHub 描述（gh CLI 版，二分容错，推荐）
+eval.py             仓库名变形评测
+eval_text.py        描述性查询评测
+tests/test_smoke.py 冒烟测试（python3 tests/test_smoke.py）
+data/               索引与仓库表（从 HF 拉）
+```
+
+刷新元数据与索引：
+
+```bash
+export GITHUB_TOKEN=$(gh auth token)
+python3 enrich_gh.py            # 逐批落盘，中断可续
+python3 enrich_gh.py --merge     # → data/repos_enriched.csv
+python3 build_hybrid.py --enriched
+```
+
+## 数据
+
+`data/` 与 HF 数据集 `scalingX/repo-dedup-index` 一致：
+
+| 文件 | 内容 |
+|---|---|
+| `task_index.db` | 68,246 条任务，65,352 个唯一 `(repo, PR)`，SQLite |
+| `used_repos.csv` | 2,144 个去重仓库 × 领域 / 数据集数 / 任务数 / 描述 / stars |
+| `datasets.csv` | 33 个 repo2env 数据集的规模 |
+| `hybrid/` | 混合索引产物（BM25 词表、128 维向量、仓库表） |
+
+## 引用
+
+索引由 scalingX 的 HF 数据集 manifest 展开而来；数据集本身见 <https://huggingface.co/scalingX>。

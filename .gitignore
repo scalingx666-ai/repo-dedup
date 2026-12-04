@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+data/task_index.db
+data/hybrid/
+data/tasks.jsonl
+data/repos_enriched.csv
+.venv/
+*.log
+data/gh_meta.jsonl
+data/repos_enriched.jsonl

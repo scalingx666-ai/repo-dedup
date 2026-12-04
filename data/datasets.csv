@@ -1,0 +1,34 @@
+dataset,domain,tasks,repos,kind,note
+scalingX/lifesci-neuroscience-swe-envs-nocap,神经科学,15570,225,pr_diff,manifest.json
+scalingX/github-trending-environments-10k,通用(trending),10000,217,pr_diff,manifest.json
+scalingX/lifesci-drug-discovery-swe-envs-nocap,化学信息学/药物设计,8346,163,pr_diff,manifest.json
+scalingX/lifesci-single-cell-spatial-swe-envs-nocap,单细胞/空间组学,6909,203,pr_diff,manifest.json
+scalingX/lifesci-immunology-microbiome-swe-envs-nocap,免疫/微生物组,6523,164,pr_diff,manifest.json
+scalingX/lifesci-biophysics-cryoem-swe-envs-nocap,生物物理/冷冻电镜,5985,74,pr_diff,manifest.json
+scalingX/lifesci-structural-biology-swe-envs-nocap,结构生物学,4144,123,pr_diff,manifest.json
+scalingX/lifesci-clinical-health-swe-envs-nocap,临床/健康,2959,36,pr_diff,manifest.json
+scalingX/cancer-swe-envs-1000repos,肿瘤,1479,660,pr_diff,manifest.json
+scalingX/lifesci-epidemiology-public-health-swe-envs-nocap,流行病/公卫,690,8,pr_diff,manifest.json
+scalingX/lifesci-metabolomics-proteomics-swe-envs-nocap,代谢/蛋白组,587,11,pr_diff,manifest.json
+scalingX/lifesci-systems-biology-swe-envs-nocap,系统生物学,467,16,pr_diff,manifest.json
+scalingX/lifesci-neuroscience-swe-envs,神经科学,360,161,pr_diff,manifest.json
+scalingX/lifesci-genomics-tools-swe-envs,基因组/测序,356,176,pr_diff,manifest.json
+scalingX/lifesci-structural-biology-swe-envs,结构生物学,340,164,pr_diff,manifest.json
+scalingX/lifesci-single-cell-spatial-swe-envs,单细胞/空间组学,328,158,pr_diff,manifest.json
+scalingX/lifesci-epigenomics-swe-envs-nocap,表观基因组,327,15,pr_diff,manifest.json
+scalingX/lifesci-drug-discovery-swe-envs,化学信息学/药物设计,320,152,pr_diff,manifest.json
+scalingX/lifesci-immunology-microbiome-swe-envs,免疫/微生物组,301,155,pr_diff,manifest.json
+scalingX/lifesci-clinical-health-swe-envs,临床/健康,270,130,pr_diff,manifest.json
+scalingX/lifesci-medical-imaging-pathology-swe-envs,医学影像/病理,245,116,pr_diff,manifest.json
+scalingX/lifesci-bioinformatics-ml-swe-envs-nocap,生信 ML,240,6,pr_diff,manifest.json
+scalingX/lifesci-protein-design-engineering-swe-envs-nocap,蛋白设计,239,21,pr_diff,manifest.json
+scalingX/cancer-swe-envs-100repos,肿瘤,210,90,pr_diff,manifest.json
+scalingX/lifesci-epigenomics-swe-envs,表观基因组,193,93,pr_diff,manifest.json
+scalingX/lifesci-synthetic-biology-swe-envs-nocap,合成生物学,189,3,pr_diff,manifest.json
+scalingX/lifesci-pharmacology-toxicology-swe-envs-nocap,药理/毒理,185,10,pr_diff,manifest.json
+scalingX/cancer-swe-envs,肿瘤,135,14,pr_diff,manifest.json
+scalingX/lifesci-systems-biology-swe-envs,系统生物学,132,63,pr_diff,manifest.json
+scalingX/repo2rlenv-ml-rl-bench,ML/RL,100,46,pr_diff,manifest.json
+scalingX/lifesci-biomedical-nlp-swe-envs-nocap,生物医学 NLP,83,2,pr_diff,manifest.json
+scalingX/lifesci-medical-imaging-pathology-swe-envs-nocap,医学影像/病理,34,2,pr_diff,manifest.json
+scalingX/paper-to-harbor,生信方法复现,12,10,paper_repro,manifest.jsonltoml=12
