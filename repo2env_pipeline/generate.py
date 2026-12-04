@@ -88,6 +88,9 @@ def generate(wd: Workdir, org: str, dataset: str, visibility: str = "public",
             dp = wd.diffs / f"{o}__{n}" / f"{p['number']}.diff"
             if not dp.exists():
                 continue
+            # 增量跑：这个 PR 之前已经生成过 env 就跳过（重跑不再生成一遍）
+            if (wd.tasks / f"{o}__{n}-{p['number']}").exists():
+                continue
             txt = dp.read_text(encoding="utf-8", errors="replace")
             if not txt.strip():
                 continue
@@ -121,9 +124,12 @@ def generate(wd: Workdir, org: str, dataset: str, visibility: str = "public",
         res = pd.PRDiffPipeline(gi, opts).run(wd.tasks)
         after = {x.name for x in wd.tasks.iterdir() if x.is_dir()}
         stats.append({"repo": repo, "candidates": res.candidates, "dup_skipped": len(skipped),
-                      "emitted": res.emitted, "new_dirs": len(after - before)})
-        print(f"  {repo:42s} cand={res.candidates:4d} dup={len(skipped):3d} emit={res.emitted:4d}",
-              flush=True)
+                      "emitted": res.emitted, "new_dirs": len(after - before),
+                      "skip_reasons": getattr(res, "skip_reasons", {})})
+        reasons = getattr(res, "skip_reasons", {}) or {}
+        top = ",".join(f"{k}:{v}" for k, v in sorted(reasons.items(), key=lambda x: -x[1])[:2])
+        print(f"  {repo:42s} cand={res.candidates:4d} dup={len(skipped):3d} emit={res.emitted:4d}"
+              f"{('  ' + top) if top else ''}", flush=True)
 
     report = {"dedup": dedup_note, "skipped": gate_rows, "stats": stats,
               "total_skipped": len(gate_rows)}

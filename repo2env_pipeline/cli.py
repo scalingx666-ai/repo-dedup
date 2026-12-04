@@ -21,6 +21,17 @@ from .paths import Workdir
 VERSION = "0.1.0"
 
 
+def _read_only(value: str | None) -> set[str] | None:
+    """--only 支持 'a/b,c/d' 或一个每行一个仓库的文件。"""
+    if not value:
+        return None
+    from pathlib import Path
+
+    p = Path(value)
+    raw = p.read_text() if p.exists() else value.replace(",", " ")
+    return {x.strip() for x in raw.replace(",", " ").split() if x.strip()}
+
+
 def _gate_preview(wd: Workdir, data_dir: str | None) -> dict:
     from pathlib import Path
 
@@ -82,6 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     df.add_argument("--workers", type=int, default=4)
     df.add_argument("--per-repo", type=int, default=120)
     df.add_argument("--clone-timeout", type=int, default=400)
+    df.add_argument("--via-api", action="store_true",
+                    help="走 REST diff，不克隆（大仓库/无本地克隆时快得多）")
+    df.add_argument("--only", help="只处理这些仓库：逗号分隔，或每行一个的文件")
 
     g = sub.add_parser("gate", help="只看查重结果，不生成")
     g.set_defaults(no_dedup=False)
@@ -152,7 +166,12 @@ def main(argv=None) -> int:
     elif args.cmd == "collect":
         summary.update(collect_mod.collect(wd, args.pages, args.workers))
     elif args.cmd == "diffs":
-        summary.update(diffs_mod.fetch_diffs(wd, args.workers, args.per_repo, args.clone_timeout))
+        only = _read_only(args.only)
+        if args.via_api:
+            summary.update(diffs_mod.fetch_diffs_api(wd, max(args.workers, 8), args.per_repo, only))
+        else:
+            summary.update(diffs_mod.fetch_diffs(wd, args.workers, args.per_repo,
+                                                 args.clone_timeout, only))
     elif args.cmd == "gate":
         summary.update(_gate_preview(wd, args.dedup_data))
     elif args.cmd == "generate":

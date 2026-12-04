@@ -67,11 +67,14 @@ def _process(wd: Workdir, mf: Path, per_repo: int, clone_timeout: int, skip: set
     return "ok", repo, written
 
 
-def fetch_diffs(wd: Workdir, workers: int = 4, per_repo: int = 120, clone_timeout: int = 400) -> dict:
+def fetch_diffs(wd: Workdir, workers: int = 4, per_repo: int = 120, clone_timeout: int = 400,
+                only: set[str] | None = None) -> dict:
     wd.ensure()
     skip_file = wd.root / "clone_skip.txt"
     skip = set(skip_file.read_text().split()) if skip_file.exists() else set()
     metas = sorted(wd.meta.glob("*.json"))
+    if only:
+        metas = [m for m in metas if json.loads(m.read_text())["repo"] in only]
     if not metas:
         raise SystemExit(f"{wd.meta} 里没有 PR 元数据：先跑 collect")
     print(f"diffs {len(metas)} repos, per_repo<={per_repo}", flush=True)
@@ -85,3 +88,61 @@ def fetch_diffs(wd: Workdir, workers: int = 4, per_repo: int = 120, clone_timeou
             written += n
             print(f"  {i}/{len(metas)} {st:9s} {n:4d} {repo}", flush=True)
     return {"repos": len(metas), "written": written, **counts}
+
+
+def _gh_diff(repo: str, num: int, retries: int = 4) -> bytes | None:
+    """直接走 REST 的 diff media type：不用 clone，一个 PR 一次请求。"""
+    import time as _t
+
+    for i in range(retries):
+        p = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.diff",
+                            f"repos/{repo}/pulls/{num}"], capture_output=True, timeout=120)
+        if p.returncode == 0:
+            return p.stdout
+        low = (p.stderr or b"").decode("utf-8", "replace").lower()
+        if any(k in low for k in ("rate limit", "429", "secondary", "abuse", "503", "timeout")):
+            _t.sleep(5 * (i + 1))
+            continue
+        return None
+    return None
+
+
+def fetch_diffs_api(wd: Workdir, workers: int = 8, per_repo: int = 400,
+                    only: set[str] | None = None) -> dict:
+    """大仓库 / 没本地克隆时用这个：单 PR 一次 API，写入同一个 diffs 布局。"""
+    wd.ensure()
+    metas = sorted(wd.meta.glob("*.json"))
+    if only:
+        metas = [m for m in metas if json.loads(m.read_text())["repo"] in only]
+    if not metas:
+        raise SystemExit(f"{wd.meta} 里没有 PR 元数据：先跑 collect")
+
+    jobs: list[tuple[str, int]] = []
+    for mf in metas:
+        d = json.loads(mf.read_text())
+        repo = d["repo"]
+        for p in d["prs"][:per_repo]:
+            if not diff_path(wd, repo, p["number"]).exists():
+                jobs.append((repo, p["number"]))
+    print(f"diffs(api) {len(metas)} repos, {len(jobs)} PRs", flush=True)
+
+    written = 0
+
+    def work(job):
+        repo, num = job
+        data = _gh_diff(repo, num)
+        dp = diff_path(wd, repo, num)
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        if not data or not data.startswith(b"diff --git") or len(data) > MAX_DIFF:
+            dp.write_bytes(b"")
+            return 0
+        dp.write_bytes(data)
+        return 1
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(work, j) for j in jobs]
+        for i, f in enumerate(as_completed(futs), 1):
+            written += f.result()
+            if i % 200 == 0 or i == len(futs):
+                print(f"  {i}/{len(futs)} written={written}", flush=True)
+    return {"repos": len(metas), "requested": len(jobs), "written": written}
